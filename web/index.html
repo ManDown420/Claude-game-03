@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Prism Peaks</title>
-<meta name="description" content="Prism Peaks: a first-person 3D platformer. Jump across floating sky courses, collect prisms, dodge spinning bars and reach the portal.">
+<meta name="description" content="Prism Peaks: a third-person 3D platformer. Jump across floating sky courses, collect prisms, dodge spinning bars and reach the portal.">
 <meta name="theme-color" content="#8fc6ff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -24,7 +24,7 @@ canvas{position:fixed;inset:0;display:block;width:100vw;height:100vh;height:100d
 <script>
 "use strict";
 {
-const VERSION = "1.0";
+const VERSION = "1.1";
 const NATIVE = typeof window.Android !== "undefined";
 
 // ============================================================ storage, haptics
@@ -237,6 +237,7 @@ const PR = 0.3, PH = 1.7, EYE = 1.55, G = 22, JUMP = 8.4, SPEED = 6.5, PAD_V = 1
 let st = "TITLE", stT = 0, buttons = [], t = 0, acc = 0, lastMs = 0;
 let lvIdx = 0, lv = null, plats = [], bars = [], spikes = [], gems = [], checks = [], goal = null;
 let px = 0, py = 0, pz = 0, vx = 0, vy = 0, vz = 0, yaw = 0, pitch = -0.15;
+let face = 0, camInit = false;
 let grounded = false, groundRef = null, sinceGround = 1, jumpBuf = 0, spawn = [0, 0, 0, 0];
 let runT = 0, gemCount = 0, deaths = 0, flash = 0, flashColor = "255,255,255", shake = 0, bob = 0, msg = "", msgT = 0;
 let resultStars = 0, resultNew = false;
@@ -265,7 +266,7 @@ function buildLevel(i) {
 }
 
 function respawn(first) {
-  px = spawn[0]; py = spawn[1]; pz = spawn[2]; yaw = spawn[3]; pitch = -0.12;
+  px = spawn[0]; py = spawn[1]; pz = spawn[2]; yaw = spawn[3]; pitch = -0.12; face = yaw; camInit = false;
   vx = vy = vz = 0; grounded = false; groundRef = null;
   if (!first) {
     for (const p of plats) if (p.kind === "F") { p.timer = -1; p.down = 0; p.y = p.oy; }
@@ -281,7 +282,7 @@ function die(reason) {
 
 // ============================================================ input
 const touches = new Map();
-let stick = null, lookId = -1, lookX = 0, lookY = 0, jumpId = -1;
+let stick = null, jumpId = -1;
 let keys = {};
 const stickR = () => Math.max(44, Math.min(70, Wpx * 0.14));
 const jumpBtn = () => { const r = Math.max(40, Math.min(58, Wpx * 0.13)); return { x: Wpx - r - 24, y: Hpx - r - 40, r }; };
@@ -301,23 +302,17 @@ ui.addEventListener("pointerdown", e => {
   const j = jumpBtn();
   if (Math.hypot(x - j.x, y - j.y) < j.r * 1.25) { jumpId = e.pointerId; pressJump(); return; }
   if (x < Wpx / 2) { if (!stick) stick = { id: e.pointerId, cx: x, cy: y, x, y }; }
-  else if (lookId < 0) { lookId = e.pointerId; lookX = x; lookY = y; }
+  else { jumpId = e.pointerId; pressJump(); }
 }, { passive: false });
 ui.addEventListener("pointermove", e => {
   if (stick && e.pointerId === stick.id) {
     stick.x = e.clientX; stick.y = e.clientY;
     const r = stickR(), dx = stick.x - stick.cx, dy = stick.y - stick.cy, d = Math.hypot(dx, dy);
     if (d > r * 1.5) { stick.cx = stick.x - dx / d * r * 1.5; stick.cy = stick.y - dy / d * r * 1.5; }
-  } else if (e.pointerId === lookId) {
-    const s = 0.0055;
-    yaw += (e.clientX - lookX) * s; pitch -= (e.clientY - lookY) * s;
-    pitch = Math.max(-1.35, Math.min(1.35, pitch));
-    lookX = e.clientX; lookY = e.clientY;
   }
 });
 const endP = e => {
   if (stick && e.pointerId === stick.id) stick = null;
-  if (e.pointerId === lookId) lookId = -1;
   if (e.pointerId === jumpId) jumpId = -1;
 };
 ui.addEventListener("pointerup", endP);
@@ -330,14 +325,6 @@ window.addEventListener("keydown", e => {
   if (e.code === "Escape" || e.code === "KeyP") window.onAndroidBack();
 });
 window.addEventListener("keyup", e => { keys[e.code] = false; });
-let mouseDrag = false, mx = 0, my = 0;
-window.addEventListener("mousedown", e => { if (st === "PLAY" && e.clientX >= Wpx / 2) { mouseDrag = true; mx = e.clientX; my = e.clientY; } });
-window.addEventListener("mouseup", () => { mouseDrag = false; });
-window.addEventListener("mousemove", e => {
-  if (!mouseDrag || lookId >= 0) return;
-  yaw += (e.clientX - mx) * 0.005; pitch -= (e.clientY - my) * 0.005; pitch = Math.max(-1.35, Math.min(1.35, pitch));
-  mx = e.clientX; my = e.clientY;
-});
 document.addEventListener("visibilitychange", () => { if (document.hidden && st === "PLAY") go("PAUSE"); });
 
 function moveInput() {
@@ -356,7 +343,7 @@ function moveInput() {
   return [fx, fz];
 }
 
-function go(s) { st = s; stT = 0; stick = null; lookId = -1; jumpId = -1; }
+function go(s) { st = s; stT = 0; stick = null; jumpId = -1; }
 window.onAndroidBack = () => {
   if (st === "PLAY") { go("PAUSE"); return true; }
   if (st === "PAUSE") { go("PLAY"); return true; }
@@ -400,6 +387,7 @@ function step(dt) {
   const ddx = wantX - vx, ddz = wantZ - vz, dl = Math.hypot(ddx, ddz), maxD = accel * dt;
   if (dl > maxD) { vx += ddx / dl * maxD; vz += ddz / dl * maxD; } else { vx = wantX; vz = wantZ; }
   if (grounded && (ix || iz)) bob += dt * 10;
+  if (Math.hypot(vx, vz) > 0.8) { let d = Math.atan2(vx, -vz) - face; d = Math.atan2(Math.sin(d), Math.cos(d)); face += d * Math.min(1, dt * 12); }
 
   // jumping (with a little forgiveness at ledges and for early presses)
   sinceGround = grounded ? 0 : sinceGround + dt;
@@ -501,10 +489,18 @@ function render3D() {
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
   gl.clearColor(fogColor[0], fogColor[1], fogColor[2], 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  let ey = py + EYE + (grounded ? Math.sin(bob) * 0.04 : 0), ex = px, ez = pz;
+  // over-the-shoulder camera: behind, above and a little to the right of the climber
+  const fwx = Math.sin(yaw), fwz = -Math.cos(yaw), rtx = Math.cos(yaw), rtz = Math.sin(yaw);
+  const orbit = st === "TITLE" || st === "HELP";
+  const back = orbit ? 9 : 6.0, up = orbit ? 4.5 : 3.4, side = orbit ? 0 : 0.7;
+  const tx = px - fwx * back + rtx * side, ty = py + up, tz = pz - fwz * back + rtz * side;
+  if (!camInit || orbit) { camX = tx; camY = ty; camZ = tz; camInit = true; }
+  else { const k = Math.min(1, frameDt * 9), ky = Math.min(1, frameDt * 5); camX += (tx - camX) * k; camY += (ty - camY) * ky; camZ += (tz - camZ) * k; }
+  let ex = camX, ey = camY, ez = camZ;
   if (shake > 0) { ex += (Math.random() - 0.5) * shake * 0.3; ey += (Math.random() - 0.5) * shake * 0.3; }
-  const cp = Math.cos(pitch), fx = Math.sin(yaw) * cp, fy = Math.sin(pitch), fz = -Math.cos(yaw) * cp;
-  const proj = M4.persp(1.25, Wpx / Hpx, 0.05, 200);
+  const lx = px + fwx * 4 + rtx * side * 0.5, ly = py + 0.6, lz = pz + fwz * 4 + rtz * side * 0.5;
+  let fx = lx - ex, fy = ly - ey, fz = lz - ez; const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
+  const proj = M4.persp(1.5, Wpx / Hpx, 0.05, 200);
   VP = M4.mul(proj, M4.look(ex, ey, ez, fx, fy, fz));
   gl.uniformMatrix4fv(U.uVP, false, new Float32Array(VP));
   gl.uniform3f(U.uFog, fogColor[0], fogColor[1], fogColor[2]);
@@ -550,6 +546,40 @@ function render3D() {
     box(gx, gy + 2.6, gz, 1.25, 0.15, 0.15, [0.95, 0.85, 0.4], { emit: 0.3 });
     box(gx, gy + 1.25, gz, 0.95, 1.2, 0.05, [0.8, 0.5, 1], { emit: 0.6 + pulse * 0.6 });
   }
+  drawClimber();
+}
+
+function drawClimber() {
+  // drop shadow on the highest surface below, so landings are easy to judge
+  let top = -Infinity;
+  for (const p of plats) {
+    if (!solid(p)) continue;
+    const pt = p.y + p.hy;
+    if (pt <= py + 0.05 && Math.abs(px - p.x) < p.hx + 0.1 && Math.abs(pz - p.z) < p.hz + 0.1 && pt > top) top = pt;
+  }
+  if (top > -Infinity) {
+    const h = py - top, r = Math.max(0.18, 0.42 - h * 0.025);
+    box(px, top + 0.012, pz, r, 0.01, r, [0.12, 0.1, 0.2], { emit: 0 }, face);
+  }
+  const moving = grounded && Math.hypot(vx, vz) > 0.8, sw = moving ? Math.sin(bob) : 0;
+  const cf = Math.cos(face), sf = Math.sin(face); // local forward (sf, -cf), right (cf, sf)
+  const at = (r, f) => [px + cf * r + sf * f, pz + sf * r - cf * f];
+  const air = grounded ? 0 : 1;
+  // legs
+  for (const sd of [-1, 1]) {
+    const [lx, lz] = at(sd * 0.13, sd * sw * 0.18);
+    box(lx, py + 0.3 + air * 0.08, lz, 0.1, 0.3, 0.1, [0.25, 0.25, 0.45], null, face);
+  }
+  // body, backpack, head, visor
+  box(px, py + 0.92, pz, 0.27, 0.34, 0.18, [1, 0.55, 0.3], null, face);
+  const [bx, bz] = at(0, -0.22); box(bx, py + 0.95, bz, 0.19, 0.24, 0.07, [0.55, 0.3, 0.7], null, face);
+  box(px, py + 1.45, pz, 0.21, 0.19, 0.2, [1, 0.85, 0.7], null, face);
+  const [vx2, vz2] = at(0, 0.19); box(vx2, py + 1.48, vz2, 0.16, 0.06, 0.03, [0.3, 0.9, 1], { emit: 0.5 }, face);
+  // arms swing opposite to legs, up when jumping
+  for (const sd of [-1, 1]) {
+    const [ax, az] = at(sd * 0.36, -sd * sw * 0.15);
+    box(ax, py + 0.95 + air * 0.25, az, 0.08, 0.26, 0.08, [1, 0.55, 0.3], null, face);
+  }
 }
 
 // ============================================================ 2D overlay
@@ -582,8 +612,6 @@ function drawHud() {
   const pb = pauseBtn();
   rrect(pb.x, pb.y, pb.w, pb.h, 10); ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fill();
   ctx.fillStyle = "white"; ctx.fillRect(pb.x + 15, pb.y + 12, 4, 16); ctx.fillRect(pb.x + 25, pb.y + 12, 4, 16);
-  // crosshair
-  ctx.fillStyle = "rgba(255,255,255,0.7)"; ctx.fillRect(Wpx / 2 - 1, Hpx / 2 - 6, 2, 12); ctx.fillRect(Wpx / 2 - 6, Hpx / 2 - 1, 12, 2);
   // joystick
   const r = stickR(), bx = stick ? stick.cx : Wpx * 0.22, by = stick ? stick.cy : Hpx - r - 50;
   ctx.beginPath(); ctx.arc(bx, by, r, 0, 6.283); ctx.fillStyle = "rgba(0,0,0,0.18)"; ctx.fill();
@@ -596,10 +624,9 @@ function drawHud() {
   ctx.beginPath(); ctx.arc(j.x, j.y, j.r, 0, 6.283); ctx.fillStyle = jumpId >= 0 ? "rgba(255,214,90,0.8)" : "rgba(255,255,255,0.35)"; ctx.fill();
   ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.stroke();
   label("JUMP", j.x, j.y + 6, 16, "rgb(40,30,70)", true);
-  if (!stick && lookId < 0) shadowLabel("drag to look", Wpx * 0.72, Hpx - 30, 12, "rgba(255,255,255,0.75)", false);
   if (msgT > 0) shadowLabel(msg, Wpx / 2, Hpx * 0.32, 26, "white", true);
   if (tut < 99) {
-    const tip = tut === 0 ? "Left thumb: joystick to walk · Right: drag to look" : tut === 1 ? "Tap JUMP to leap across gaps" : "Collect prisms ◆ and reach the portal";
+    const tip = tut === 0 ? "Left thumb: joystick to run · Right side: tap to jump" : tut === 1 ? "Tap the right side or JUMP to leap gaps" : "Collect prisms ◆ and reach the portal";
     rrect(16, Hpx * 0.18, Wpx - 32, 44, 12); ctx.fillStyle = "rgba(40,30,80,0.65)"; ctx.fill();
     label(tip, Wpx / 2, Hpx * 0.18 + 28, 14, "white", true);
   }
@@ -611,7 +638,7 @@ function drawTitle() {
   const cx = Wpx / 2;
   let y = Math.max(70, Hpx * 0.14);
   shadowLabel("Prism Peaks", cx, y, Math.min(52, Wpx * 0.12), "white", true);
-  y += 30; shadowLabel("a first-person sky platformer", cx, y, 15, "white", false);
+  y += 30; shadowLabel("a third-person sky platformer", cx, y, 15, "white", false);
   const bw = Math.min(320, Wpx - 48), bx = cx - bw / 2;
   y += 28;
   const totalStars = LEVELS.reduce((s, _, i) => s + ((progress[i] && progress[i].stars) || 0), 0);
@@ -644,12 +671,12 @@ function drawHelp() {
   panel(x, y, w, h);
   label("How to play", Wpx / 2, y + 44, 26, "rgb(255,214,90)", true);
   const paras = [
-    "Left thumb: the joystick walks and strafes. Right thumb: drag to look around, and tap JUMP to leap.",
+    "Left thumb: the joystick runs in any direction (up is always forward). Tap anywhere on the right side, or the JUMP button, to jump.",
     "Collect the floating prisms ◆ and walk into the glowing portal to finish the level.",
     "Blue platforms move. Orange tiles crumble a moment after you land. Green pads launch you high.",
     "Red spinning bars knock you away: jump over them. Spikes and falling send you back to the last flag.",
     "Stars: one for finishing, one for every prism, one for beating the par time.",
-    "On a computer: WASD to move, drag the mouse on the right half to look, Space to jump.",
+    "Your shadow shows where you will land. On a computer: WASD or arrows to move, Space to jump.",
   ];
   let ly = y + 84;
   for (const p of paras) {
@@ -694,9 +721,10 @@ function drawDone() {
 }
 
 // ============================================================ main loop
+let frameDt = 1 / 60;
 function frame(ms) {
   const dt = lastMs ? Math.min(0.05, (ms - lastMs) / 1000) : 0;
-  lastMs = ms; stT += dt;
+  lastMs = ms; stT += dt; frameDt = dt;
   if (st === "PLAY") {
     acc += dt;
     while (acc >= 1 / 120 && st === "PLAY") { acc -= 1 / 120; step(1 / 120); }
@@ -705,7 +733,7 @@ function frame(ms) {
     if (msgT > 0) msgT -= dt;
   } else {
     acc = 0;
-    if (st === "TITLE" || st === "HELP") { t += dt; yaw += dt * 0.08; pitch = -0.2; }
+    if (st === "TITLE" || st === "HELP") { t += dt; yaw += dt * 0.08; }
   }
   render3D();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
