@@ -24,7 +24,7 @@ canvas{position:fixed;inset:0;display:block;width:100vw;height:100vh;height:100d
 <script>
 "use strict";
 {
-const VERSION = "1.1";
+const VERSION = "1.2";
 const NATIVE = typeof window.Android !== "undefined";
 
 // ============================================================ storage, haptics
@@ -151,13 +151,13 @@ const FS = `
 precision mediump float;
 varying vec3 vN; varying vec3 vW;
 uniform vec3 uColor; uniform vec3 uFog; uniform vec3 uCam; uniform vec3 uLight;
-uniform float uGrid; uniform float uEmit; uniform float uFogFar;
+uniform float uGrid; uniform float uEmit; uniform float uFogFar; uniform vec2 uGridOff;
 void main(){
   vec3 n = normalize(vN);
   float d = max(dot(n, uLight), 0.0);
   vec3 c = uColor * (0.5 + 0.55 * d) + uColor * uEmit;
   if (uGrid > 0.5 && n.y > 0.5) {
-    vec2 g = abs(fract(vW.xz) - 0.5);
+    vec2 g = abs(fract(vW.xz - uGridOff) - 0.5);
     float line = step(0.46, max(g.x, g.y));
     c *= 1.0 - 0.12 * line;
   }
@@ -172,7 +172,7 @@ gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shade
 gl.linkProgram(prog); gl.useProgram(prog);
 const A = { pos: gl.getAttribLocation(prog, "aPos"), norm: gl.getAttribLocation(prog, "aNorm") };
 const U = {};
-for (const n of ["uVP", "uM", "uColor", "uFog", "uCam", "uLight", "uGrid", "uEmit", "uFogFar"]) U[n] = gl.getUniformLocation(prog, n);
+for (const n of ["uVP", "uM", "uColor", "uFog", "uCam", "uLight", "uGrid", "uEmit", "uFogFar", "uGridOff"]) U[n] = gl.getUniformLocation(prog, n);
 
 function mesh(pos, norm, idx) {
   const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.STATIC_DRAW);
@@ -227,7 +227,7 @@ function draw(m, model, color, opt) {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib);
   gl.uniformMatrix4fv(U.uM, false, new Float32Array(model));
   gl.uniform3f(U.uColor, color[0], color[1], color[2]);
-  gl.uniform1f(U.uGrid, o.grid ? 1 : 0); gl.uniform1f(U.uEmit, o.emit || 0);
+  gl.uniform1f(U.uGrid, o.grid ? 1 : 0); const go = o.grid && o.off ? o.off : [0, 0]; gl.uniform2f(U.uGridOff, go[0], go[1]); gl.uniform1f(U.uEmit, o.emit || 0);
   gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0);
 }
 const box = (x, y, z, hx, hy, hz, color, opt, ry) => draw(CUBE, M4.model(x, y, z, hx * 2, hy * 2, hz * 2, ry), color, opt);
@@ -521,6 +521,8 @@ function render3D() {
     if (p.kind === "J") col = [0.5, 1, 0.6];
     let ox = 0, oz = 0;
     if (p.kind === "F" && p.timer >= 0 && p.down === 0) { ox = (Math.random() - 0.5) * 0.06; oz = (Math.random() - 0.5) * 0.06; }
+    // the grid is drawn in world space, so shift it with the platform to keep it stuck on
+    opt.off = p.kind === "M" ? [p.x - p.ox + ox, p.z - p.oz + oz] : [ox, oz];
     box(p.x + ox, p.y, p.z + oz, p.hx, p.hy, p.hz, col, opt);
     box(p.x + ox, p.y - p.hy - 0.35, p.z + oz, p.hx * 0.8, 0.35, p.hz * 0.8, [col[0] * 0.6, col[1] * 0.55, col[2] * 0.6]);
     if (p.kind === "J") box(p.x, p.y + p.hy + 0.06, p.z, p.hx * 0.6, 0.06 + Math.abs(Math.sin(t * 4)) * 0.05, p.hz * 0.6, [0.7, 1, 0.75], { emit: 0.5 });
